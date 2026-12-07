@@ -1,0 +1,20 @@
+{
+  "name": "seuro-render",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Server render video & carousel SEURO (Remotion)",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js"
+  },
+  "dependencies": {
+    "@remotion/bundler": "4.0.x",
+    "@remotion/google-fonts": "4.0.x",
+    "@remotion/renderer": "4.0.x",
+    "express": "^4.21.2",
+    "multer": "^2.0.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "4.0.x"
+  }
+}
