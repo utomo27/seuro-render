@@ -11,7 +11,7 @@ WORKDIR /app
 COPY package.json ./
 RUN npm install --omit=dev
 COPY . .
-RUN npx remotion browser ensure
+RUN node -e "require('@remotion/renderer').ensureBrowser().then(()=>console.log('Browser siap'))"
 
 ENV NODE_ENV=production
 EXPOSE 3000
