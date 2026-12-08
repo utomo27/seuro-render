@@ -4,16 +4,26 @@ import {
   delayRender, continueRender, Easing,
 } from 'remotion';
 import { Lottie } from '@remotion/lottie';
-import { h, C, FONT, Marked, Chip, cardStyle, Maskot, fit, inkOn, plain } from './theme.js';
+import { h, C, FONT, Marked, cardStyle, Maskot, fit, inkOn, plain } from './theme.js';
 
-// Area konten: y 250–1290. Subtitle: y ~1330. Bagian bawah kosong untuk tombol Instagram.
-const AREA = { position: 'absolute', left: 70, right: 70, top: 250, height: 1040 };
+/*
+  Gaya "dunia SEURO" (ATM dari video referensi):
+  - Visual penuh layar: satu dunia panjang dengan lantai berperspektif; kamera berjalan dari satu "pos" ke pos berikutnya tiap adegan.
+  - Header kiri atas: titik progres + label kecil huruf kapital, judul tebal dengan kata kunci berwarna, chip kecil (DULU / SEKARANG).
+  - Subtitle 1-3 kata dalam pil putih, kata aktif berwarna.
+  - Maskot ikut "berjalan" saat kamera pindah, melayang pelan saat diam (tanpa getaran).
+*/
+
+const W = 1080;
+const PAN = 16; // lama kamera berpindah pos (frame)
 const clamp = { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' };
-
-// Nama layout lama tetap didukung
 const ALIAS = { judul: 'hook', angka_besar: 'angka', daftar_poin: 'proses', ikon: 'ilustrasi', maskot_tip: 'tip' };
 
-// ---------- emoji beranimasi (Noto Animated Emoji, Lottie) ----------
+// ---------- warna ----------
+const hex = (c) => { const x = String(c || '#FFD43B').replace('#', ''); return [0, 2, 4].map((i) => parseInt(x.slice(i, i + 2), 16)); };
+const campur = (a, b, t) => { const A = hex(a), B = hex(b); return `rgb(${A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(',')})`; };
+
+// ---------- emoji beranimasi ----------
 const LottieEmoji = ({ v, size, style }) => {
   const frame = useCurrentFrame();
   const [data, setData] = useState(null);
@@ -25,111 +35,91 @@ const LottieEmoji = ({ v, size, style }) => {
   }, [v && v.src]);
   const box = { width: size, height: size, display: 'grid', placeItems: 'center', ...style };
   if (data) return h('div', { style: box }, h(Lottie, { animationData: data, loop: true, style: { width: size, height: size } }));
-  // cadangan: emoji biasa yang bergoyang
-  const goyang = Math.sin(frame / 6) * 6;
-  const denyut = 1 + Math.sin(frame / 9) * 0.04;
-  return h('div', { style: { ...box, fontSize: size * 0.78, lineHeight: 1, transform: `rotate(${goyang}deg) scale(${denyut})` } }, (v && v.e) || '💡');
+  const goyang = Math.sin(frame / 28) * 3;
+  return h('div', { style: { ...box, fontSize: size * 0.78, lineHeight: 1, transform: `rotate(${goyang}deg)` } }, (v && v.e) || '💡');
 };
 
-// ---------- utilitas animasi ----------
-const useMasuk = (delay = 0, damping = 14) => {
+// Emoji berdiri di lantai, lengkap dengan bayangan
+const Properti = ({ v, size, delay = 0 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  return spring({ frame: frame - delay, fps, config: { damping, mass: 0.7 } });
+  const m = spring({ frame: frame - delay, fps, config: { damping: 13, mass: 0.8 } });
+  const melayang = Math.sin((frame + delay * 7) / 32) * 10;
+  return h('div', { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', opacity: Math.min(1, m * 1.5) } },
+    h('div', { style: { transform: `translateY(${(1 - m) * -260 + melayang}px) scale(${0.5 + 0.5 * m})` } }, h(LottieEmoji, { v, size })),
+    h('div', { style: { width: size * 0.62, height: size * 0.11, borderRadius: '50%', background: 'rgba(22,22,26,.16)', filter: 'blur(4px)', marginTop: -size * 0.04, transform: `scale(${0.7 + 0.3 * m - melayang / 300})` } }));
 };
 
+// ---------- utilitas ----------
 const Pop = ({ delay = 0, children, style, dari = 'bawah' }) => {
-  const m = useMasuk(delay);
-  const geser = { bawah: `translateY(${(1 - m) * 80}px)`, kiri: `translateX(${(m - 1) * 160}px)`, kanan: `translateX(${(1 - m) * 160}px)`, skala: '' }[dari] || '';
-  return h('div', { style: { opacity: Math.min(1, m * 1.4), transform: `${geser} scale(${0.6 + 0.4 * m})`, ...style } }, children);
-};
-
-// Teks muncul kata per kata
-const KataMuncul = ({ text, delay = 0, jeda = 3, hl, style }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
+  const m = spring({ frame: frame - delay, fps, config: { damping: 14, mass: 0.7 } });
+  const geser = { bawah: `translateY(${(1 - m) * 70}px)`, kiri: `translateX(${(m - 1) * 160}px)`, kanan: `translateX(${(1 - m) * 160}px)`, skala: '' }[dari] || '';
+  return h('div', { style: { opacity: Math.min(1, m * 1.4), transform: `${geser} scale(${0.7 + 0.3 * m})`, ...style } }, children);
+};
+
+// Judul: kata muncul berurutan dengan efek fokus; kata di *bintang* berwarna
+const Judul = ({ text, warna, size }) => {
+  const frame = useCurrentFrame();
   const bagian = String(text || '').split(/(\*[^*]+\*)/g).filter(Boolean).flatMap((p) => {
     const tanda = p.startsWith('*') && p.endsWith('*');
     return (tanda ? p.slice(1, -1) : p).split(/\s+/).filter(Boolean).map((w) => ({ w, tanda }));
   });
-  return h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '0 .28em', ...style } },
+  return h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '0 .26em', fontSize: size, fontWeight: 800, letterSpacing: '-.03em', lineHeight: 1.04, color: C.ink } },
     bagian.map((b, i) => {
-      const s = spring({ frame: frame - delay - i * jeda, fps, config: { damping: 12, mass: 0.6 } });
-      return h('span', {
-        key: i,
-        style: {
-          display: 'inline-block', opacity: s, transform: `translateY(${(1 - s) * 40}px) scale(${0.7 + 0.3 * s})`,
-          background: b.tanda ? `linear-gradient(transparent 58%, ${hl || C.yellow} 58%)` : 'none', padding: b.tanda ? '0 .06em' : 0,
-        },
-      }, b.w);
+      const p = interpolate(frame, [4 + i * 2, 14 + i * 2], [0, 1], { ...clamp, easing: Easing.out(Easing.cubic) });
+      return h('span', { key: i, style: { opacity: p, filter: `blur(${(1 - p) * 10}px)`, transform: `translateY(${(1 - p) * 18}px)`, display: 'inline-block', color: b.tanda ? warna : C.ink } }, b.w);
     }));
 };
 
-// Maskot yang bernapas, melompat masuk, dan "berbicara" saat suara aktif
-const MaskotHidup = ({ props, pose, height, style, mulaiFrame = 0, delay = 0 }) => {
+// ---------- header kiri atas (ikut berganti tiap adegan) ----------
+const Header = ({ s, i, n, seri, durasiF }) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  const t = (frame + mulaiFrame) / fps;
-  const bicara = (props.words || []).some((w) => t >= w.s && t <= w.e);
-  const m = spring({ frame: frame - delay, fps, config: { damping: 11, mass: 0.8 } });
-  const napas = Math.sin(frame / 12) * 6;
-  const goyang = bicara ? Math.sin(frame * 1.3) * 1.6 : Math.sin(frame / 20) * 1.2;
-  const sy = bicara ? 1 + Math.abs(Math.sin(frame * 0.9)) * 0.025 : 1;
-  return h('div', {
-    style: { position: 'absolute', ...style, transform: `translateY(${(1 - m) * 500 + napas}px) rotate(${goyang}deg) scaleY(${sy})`, transformOrigin: 'bottom center' },
-  }, h(Maskot, { assetBase: props.assetBase, pose, height, style: { position: 'relative' } }));
+  const keluar = interpolate(frame, [durasiF - 6, durasiF], [1, 0], clamp);
+  const label = String(s.kategori || plain(s.judul || '').split(/\s+/).slice(0, 2).join(' ') || 'SEURO').toUpperCase();
+  const gelap = campur(seri.warna, '#16161A', 0.35);
+  const chips = (Array.isArray(s.chips) ? s.chips : []).slice(0, 2);
+  return h('div', { style: { position: 'absolute', left: 64, right: 64, top: 108, opacity: keluar } },
+    h('div', { style: { display: 'flex', alignItems: 'center', gap: 14, opacity: interpolate(frame, [0, 8], [0, 1], clamp) } },
+      h('div', { style: { display: 'flex', gap: 7 } }, Array.from({ length: n }).map((_, k) => h('div', {
+        key: k, style: { height: 12, width: k === i ? 40 : 12, borderRadius: 8, background: k <= i ? seri.warna : 'rgba(22,22,26,.22)' },
+      }))),
+      h('div', { style: { fontFamily: 'monospace', fontWeight: 700, fontSize: 28, letterSpacing: '.22em', color: 'rgba(22,22,26,.6)' } }, label)),
+    h('div', { style: { marginTop: 16, maxWidth: 900 } }, h(Judul, { text: s.judul || ' ', warna: gelap, size: fit(s.judul, 84, 24, 60) })),
+    chips.length ? h('div', { style: { display: 'flex', gap: 12, marginTop: 18, flexWrap: 'wrap' } }, chips.map((c, k) => {
+      const [lab, teks] = String(c).includes(':') ? String(c).split(/:(.*)/s) : ['', c];
+      const utama = k === chips.length - 1;
+      return h(Pop, { key: k, delay: 14 + k * 6, dari: 'kiri' },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 16px', borderRadius: 10, fontWeight: 800, fontSize: 30, background: utama ? seri.warna : 'rgba(22,22,26,.08)', color: utama ? inkOn(seri.warna) : 'rgba(22,22,26,.55)' } },
+          lab ? h('span', { style: { fontSize: 20, letterSpacing: '.14em', opacity: 0.75 } }, lab.trim().toUpperCase()) : null, plain(teks).trim()));
+    })) : null);
 };
 
-// Latar: bentuk-bentuk lembut yang melayang
-const Latar = ({ warna }) => {
-  const frame = useCurrentFrame();
-  const blob = (x, y, r, k, o) => h('div', {
-    style: {
-      position: 'absolute', left: x + Math.sin(frame / k) * 40, top: y + Math.cos(frame / (k * 1.3)) * 50, width: r, height: r,
-      borderRadius: '50%', background: warna, opacity: o, filter: 'blur(6px)',
-    },
-  });
-  return h(AbsoluteFill, { style: { background: C.bg } },
-    h('div', { style: { position: 'absolute', inset: 0, backgroundImage: 'radial-gradient(rgba(22,22,26,.05) 2.2px, transparent 2.2px)', backgroundSize: '38px 38px', transform: `translateY(${(frame / 3) % 38}px)` } }),
-    blob(-120, 300, 420, 40, 0.10), blob(760, 900, 360, 33, 0.08), blob(600, -80, 260, 27, 0.07));
-};
+// ---------- isi tiap pos (area y ±520–1130) ----------
+const BODY = { position: 'absolute', left: 60, right: 60, top: 600, height: 620, display: 'flex', alignItems: 'center', justifyContent: 'center' };
 
-const TopBar = ({ seri, progress }) => h(React.Fragment, null,
-  h('div', { style: { position: 'absolute', left: 70, top: 100 } }, h(Chip, { label: seri.label, warna: seri.warna, size: 36 })),
-  h('div', { style: { position: 'absolute', right: 70, top: 108, fontWeight: 800, fontSize: 36, letterSpacing: 1, opacity: 0.8 } }, 'SEURO'),
-  h('div', { style: { position: 'absolute', left: 70, right: 70, top: 190, height: 10, borderRadius: 10, background: 'rgba(22,22,26,.1)' } },
-    h('div', { style: { width: `${Math.min(100, progress * 100)}%`, height: '100%', borderRadius: 10, background: seri.warna || C.yellow } })));
-
-// Bagian visual utama: 1-3 emoji beranimasi dengan panah di antaranya
-const Panggung = ({ visual, size = 300, delay = 0, jedaAntar = 0 }) => {
+const Panggung = ({ visual, besar = 330, jeda = 10 }) => {
   const v = (visual || []).slice(0, 3);
   if (!v.length) return null;
-  const ukuran = v.length === 1 ? size * 1.45 : v.length === 2 ? size * 1.05 : size * 0.8;
-  return h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 18 } },
+  const size = v.length === 1 ? besar * 1.3 : v.length === 2 ? besar : besar * 0.78;
+  return h('div', { style: { display: 'flex', alignItems: 'flex-end', justifyContent: 'center', gap: 10 } },
     v.flatMap((x, i) => {
-      const el = [h(Pop, { key: 'e' + i, delay: delay + i * jedaAntar, dari: 'skala' }, h(LottieEmoji, { v: x, size: ukuran }))];
-      if (i < v.length - 1) el.push(h(Pop, { key: 'p' + i, delay: delay + i * jedaAntar + Math.round(jedaAntar * 0.6), dari: 'kiri', style: { fontSize: 80, fontWeight: 800, color: C.soft } }, '→'));
+      const el = [h(Properti, { key: 'e' + i, v: x, size, delay: 4 + i * jeda })];
+      if (i < v.length - 1) el.push(h(Pop, { key: 'p' + i, delay: 4 + i * jeda + Math.round(jeda * 0.6), dari: 'kiri', style: { fontSize: 72, fontWeight: 800, color: 'rgba(22,22,26,.4)', alignSelf: 'center' } }, '→'));
       return el;
     }));
 };
 
-// ---------- tata letak per adegan ----------
-const LayoutHook = ({ s, props, pertama, durasiF }) => {
-  if (pertama && props.hookVideoUrl) {
-    return h(AbsoluteFill, null,
-      h(OffthreadVideo, { src: props.hookVideoUrl, muted: true, style: { width: '100%', height: '100%', objectFit: 'cover' } }),
-      h(AbsoluteFill, { style: { background: 'linear-gradient(180deg, rgba(0,0,0,.25) 0%, rgba(0,0,0,.1) 40%, rgba(0,0,0,.65) 100%)' } }),
-      h('div', { style: { ...AREA, display: 'flex', alignItems: 'center' } },
-        h(KataMuncul, { text: s.judul || props.judul, style: { color: '#fff', fontWeight: 800, letterSpacing: '-.03em', lineHeight: 1.05, fontSize: fit(s.judul || props.judul, 110, 28, 76), textShadow: '0 6px 30px rgba(0,0,0,.45)' } })));
-  }
-  return h(React.Fragment, null,
-    h('div', { style: { ...AREA, display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' } },
-      h('div', { style: { marginTop: 10 } }, h(Panggung, { visual: s.visual, size: 300, jedaAntar: 6 })),
-      h(KataMuncul, { text: s.judul || props.judul, delay: 6, hl: props.seri.warna, style: { marginTop: 40, justifyContent: 'center', fontWeight: 800, letterSpacing: '-.03em', lineHeight: 1.05, fontSize: fit(s.judul || props.judul, 112, 24, 76) } })),
-    h(MaskotHidup, { props, pose: s.pose || 'kaget', height: 430, delay: 10, mulaiFrame: s.mulaiF, style: { right: 10, top: 860 } }));
-};
+const IsiHook = ({ s, props, pertama }) => (pertama && props.hookVideoUrl)
+  ? null
+  : h('div', { style: BODY }, h(Panggung, { visual: s.visual, besar: 340, jeda: 8 }));
 
-const LayoutAngka = ({ s, props, durasiF }) => {
+const IsiIlustrasi = ({ s, props, durasiF }) => h('div', { style: { ...BODY, flexDirection: 'column' } },
+  h(Panggung, { visual: s.visual, besar: 320, jeda: Math.max(8, Math.round((durasiF * 0.45) / Math.max(1, (s.visual || []).length))) }),
+  s.teks ? h(Pop, { delay: 18, style: { marginTop: 30, fontSize: 40, fontWeight: 600, color: 'rgba(22,22,26,.7)', textAlign: 'center', maxWidth: 860, lineHeight: 1.35 } }, h(Marked, { text: s.teks, hl: props.seri.warna })) : null);
+
+const IsiAngka = ({ s, props }) => {
   const frame = useCurrentFrame();
   const teks = String(s.angka || '?');
   const m = teks.match(/^([^\d]*)([\d.,]+)(.*)$/);
@@ -142,117 +132,114 @@ const LayoutAngka = ({ s, props, durasiF }) => {
     tampil = m[1] + (m[2].includes(',') && desimal ? nilai.toFixed(desimal).replace('.', ',') : Math.round(nilai).toLocaleString('id-ID')) + m[3];
   }
   const busur = interpolate(frame, [4, 40], [0, 1], { ...clamp, easing: Easing.out(Easing.cubic) });
-  const R = 250, K = 2 * Math.PI * R;
-  return h(React.Fragment, null,
-    h('div', { style: { ...AREA, display: 'flex', flexDirection: 'column', alignItems: 'center' } },
-      h('div', { style: { position: 'relative', width: 600, height: 600, marginTop: 10 } },
-        h('svg', { width: 600, height: 600, style: { position: 'absolute', inset: 0, transform: 'rotate(-90deg)' } },
-          h('circle', { cx: 300, cy: 300, r: R, fill: '#fff', stroke: C.line, strokeWidth: 26 }),
-          h('circle', { cx: 300, cy: 300, r: R, fill: 'none', stroke: props.seri.warna, strokeWidth: 26, strokeLinecap: 'round', strokeDasharray: K, strokeDashoffset: K * (1 - busur) })),
-        h('div', { style: { position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' } },
-          (s.visual || [])[0] ? h(LottieEmoji, { v: s.visual[0], size: 150 }) : null,
-          h('div', { style: { fontSize: fit(teks, 170, 5, 96), fontWeight: 800, letterSpacing: '-.04em', lineHeight: 1, color: C.ink } }, tampil))),
-      h(KataMuncul, { text: s.label || s.judul, delay: 14, hl: props.seri.warna, style: { marginTop: 40, justifyContent: 'center', textAlign: 'center', fontSize: fit(s.label || s.judul, 64, 30, 46), fontWeight: 800, lineHeight: 1.15 } }),
-      s.teks ? h(Pop, { delay: 24, style: { marginTop: 18, fontSize: 40, color: C.soft, textAlign: 'center', lineHeight: 1.35 } }, plain(s.teks)) : null));
+  const R = 230, K = 2 * Math.PI * R;
+  return h('div', { style: { ...BODY, flexDirection: 'column' } },
+    h(Pop, { dari: 'skala', style: { position: 'relative', width: 540, height: 540 } },
+      h('svg', { width: 540, height: 540, style: { position: 'absolute', inset: 0, transform: 'rotate(-90deg)' } },
+        h('circle', { cx: 270, cy: 270, r: R, fill: '#fff', stroke: 'rgba(22,22,26,.08)', strokeWidth: 24 }),
+        h('circle', { cx: 270, cy: 270, r: R, fill: 'none', stroke: props.seri.warna, strokeWidth: 24, strokeLinecap: 'round', strokeDasharray: K, strokeDashoffset: K * (1 - busur) })),
+      h('div', { style: { position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' } },
+        (s.visual || [])[0] ? h(LottieEmoji, { v: s.visual[0], size: 130 }) : null,
+        h('div', { style: { fontSize: fit(teks, 150, 5, 90), fontWeight: 800, letterSpacing: '-.04em', lineHeight: 1 } }, tampil))),
+    s.label ? h(Pop, { delay: 16, style: { marginTop: 20, fontSize: 44, fontWeight: 700, textAlign: 'center', maxWidth: 860 } }, plain(s.label)) : null);
 };
 
-const LayoutProses = ({ s, props, durasiF }) => {
+const IsiProses = ({ s, props, durasiF }) => {
   const frame = useCurrentFrame();
   const poin = (s.poinVisual || (s.poin || []).map((t) => ({ teks: t }))).slice(0, 4);
   const n = Math.max(1, poin.length);
-  const munculDi = (i) => Math.round(8 + (i * (durasiF * 0.7)) / n);
-  return h('div', { style: AREA },
-    h(KataMuncul, { text: s.judul, hl: props.seri.warna, style: { fontSize: fit(s.judul, 80, 22, 58), fontWeight: 800, letterSpacing: '-.02em', lineHeight: 1.08 } }),
-    h('div', { style: { position: 'relative', marginTop: 44 } },
-      h('div', {
-        style: {
-          position: 'absolute', left: 64, top: 60, width: 8, borderRadius: 8, background: props.seri.warna,
-          height: interpolate(frame, [munculDi(0), munculDi(n - 1) + 10], [0, Math.max(0, (n - 1) * 200)], clamp),
-        },
-      }),
-      poin.map((p, i) => {
-        const aktif = frame >= munculDi(i) && (i === n - 1 || frame < munculDi(i + 1));
-        return h(Pop, { key: i, delay: munculDi(i), dari: 'kanan', style: { marginBottom: 40 } },
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: 26, ...cardStyle, padding: '22px 30px 22px 18px', transform: `scale(${aktif ? 1.03 : 1})`, borderColor: aktif ? props.seri.warna : C.line, minHeight: 160 } },
-            h('div', { style: { flex: 'none', width: 120, height: 120, borderRadius: 60, background: aktif ? props.seri.warna : '#F3EFE8', display: 'grid', placeItems: 'center' } },
-              p.e ? h(LottieEmoji, { v: p, size: 96 }) : h('div', { style: { fontSize: 52, fontWeight: 800, color: inkOn(props.seri.warna) } }, String(i + 1))),
-            h('div', { style: { fontSize: fit(p.teks, 48, 28, 36), fontWeight: 700, lineHeight: 1.25 } }, plain(p.teks))));
-      })));
+  const munculDi = (i) => Math.round(6 + (i * (durasiF * 0.7)) / n);
+  return h('div', { style: { ...BODY, alignItems: 'stretch', justifyContent: 'center', flexDirection: 'column', gap: 22, left: 70, right: 70 } },
+    poin.map((p, i) => {
+      const aktif = frame >= munculDi(i) && (i === n - 1 || frame < munculDi(i + 1));
+      return h(Pop, { key: i, delay: munculDi(i), dari: 'kanan' },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 24, ...cardStyle, borderRadius: 34, padding: '18px 28px 18px 18px', borderColor: aktif ? props.seri.warna : 'rgba(22,22,26,.06)', borderWidth: 4, opacity: aktif ? 1 : 0.72, transform: `scale(${aktif ? 1.02 : 1})` } },
+          h('div', { style: { flex: 'none', width: 110, height: 110, borderRadius: 55, background: aktif ? props.seri.warna : '#F1ECE3', display: 'grid', placeItems: 'center' } },
+            p.e ? h(LottieEmoji, { v: p, size: 88 }) : h('div', { style: { fontSize: 48, fontWeight: 800 } }, String(i + 1))),
+          h('div', { style: { fontSize: fit(p.teks, 46, 28, 34), fontWeight: 700, lineHeight: 1.25 } }, plain(p.teks))));
+    }));
 };
 
-const LayoutBanding = ({ s, props, durasiF }) => {
+const IsiBanding = ({ s, props, durasiF }) => {
   const frame = useCurrentFrame();
   const v = s.visual || [];
   const kedua = Math.round(durasiF * 0.42);
-  const kartu = (teks, warna, vis, delay, dari) => h(Pop, { delay, dari, style: { flex: 1 } },
-    h('div', { style: { ...cardStyle, padding: '34px 34px', borderTop: `18px solid ${warna}`, display: 'flex', alignItems: 'center', gap: 24, minHeight: 260 } },
-      vis ? h(LottieEmoji, { v: vis, size: 170 }) : null,
-      h('div', { style: { fontSize: fit(teks, 54, 26, 40), fontWeight: 800, lineHeight: 1.2 } }, plain(teks))));
-  const vs = 1 + Math.max(0, Math.sin((frame - kedua) / 4)) * 0.12;
-  return h('div', { style: { ...AREA, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 28 } },
-    s.judul ? h(KataMuncul, { text: s.judul, hl: props.seri.warna, style: { fontSize: fit(s.judul, 74, 22, 56), fontWeight: 800, marginBottom: 10, lineHeight: 1.1 } }) : null,
-    kartu(s.kiri || '-', C.coral, v[0], 6, 'kiri'),
-    h(Pop, { delay: kedua - 6, dari: 'skala', style: { alignSelf: 'center' } },
-      h('div', { style: { width: 120, height: 120, borderRadius: 60, background: C.ink, color: '#fff', display: 'grid', placeItems: 'center', fontWeight: 800, fontSize: 44, transform: `scale(${vs})` } }, 'VS')),
-    kartu(s.kanan || '-', C.mint, v[1], kedua, 'kanan'));
+  const sisi = (teks, warna, vis, delay) => h(Pop, { delay, dari: 'skala', style: { flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center' } },
+    vis ? h(Properti, { v: vis, size: 250, delay }) : null,
+    h('div', { style: { marginTop: 18, background: '#fff', borderRadius: 26, borderTop: `14px solid ${warna}`, padding: '20px 22px', fontSize: fit(teks, 40, 24, 30), fontWeight: 800, textAlign: 'center', lineHeight: 1.2, boxShadow: '0 14px 30px rgba(22,22,26,.08)', width: '100%' } }, plain(teks)));
+  const vs = 1 + Math.max(0, Math.sin((frame - kedua) / 5)) * 0.08;
+  return h('div', { style: { ...BODY, gap: 20, alignItems: 'flex-end' } },
+    sisi(s.kiri || '-', C.coral, v[0], 4),
+    h(Pop, { delay: kedua - 4, dari: 'skala', style: { alignSelf: 'center' } },
+      h('div', { style: { width: 104, height: 104, borderRadius: 52, background: C.ink, color: '#fff', display: 'grid', placeItems: 'center', fontWeight: 800, fontSize: 38, transform: `scale(${vs})` } }, 'VS')),
+    sisi(s.kanan || '-', C.mint, v[1], kedua));
 };
 
-const LayoutIlustrasi = ({ s, props, durasiF }) => {
-  const frame = useCurrentFrame();
-  const jeda = Math.max(8, Math.round((durasiF * 0.5) / Math.max(1, (s.visual || []).length)));
-  const naik = Math.sin(frame / 15) * 10;
-  return h('div', { style: { ...AREA, display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' } },
-    h(KataMuncul, { text: s.judul, hl: props.seri.warna, style: { justifyContent: 'center', fontSize: fit(s.judul, 84, 22, 58), fontWeight: 800, letterSpacing: '-.02em', lineHeight: 1.08 } }),
-    h('div', { style: { marginTop: 40, transform: `translateY(${naik}px)` } }, h(Panggung, { visual: s.visual, size: 330, delay: 4, jedaAntar: jeda })),
-    s.teks ? h(Pop, { delay: 10 + jeda, style: { marginTop: 40, fontSize: 44, color: C.soft, lineHeight: 1.35, maxWidth: 880 } }, h(Marked, { text: s.teks, hl: props.seri.warna })) : null);
-};
-
-const LayoutTip = ({ s, props, durasiF }) => {
+const IsiTip = ({ s, props, durasiF }) => {
   const frame = useCurrentFrame();
   const teks = plain(s.teks || '');
   const n = Math.round(interpolate(frame, [8, Math.max(20, durasiF * 0.7)], [0, teks.length], clamp));
-  return h(React.Fragment, null,
-    h('div', { style: AREA },
-      h(Pop, { style: { ...cardStyle, padding: '44px 48px', position: 'relative' } },
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: 18 } },
-          (s.visual || [])[0] ? h(LottieEmoji, { v: s.visual[0], size: 90 }) : null,
-          h(Chip, { label: plain(s.judul) || 'Tips', warna: props.seri.warna, size: 34 })),
-        h('div', { style: { marginTop: 24, fontSize: fit(teks, 54, 70, 40), fontWeight: 700, lineHeight: 1.32, minHeight: 200 } },
-          teks.slice(0, n), h('span', { style: { opacity: Math.floor(frame / 8) % 2 ? 0 : 1 } }, n < teks.length ? '▍' : '')),
-        h('div', { style: { position: 'absolute', left: 120, bottom: -34, width: 0, height: 0, borderLeft: '30px solid transparent', borderRight: '30px solid transparent', borderTop: '36px solid #fff' } }))),
-    h(MaskotHidup, { props, pose: s.pose || 'menunjuk', height: 560, delay: 4, mulaiFrame: s.mulaiF, style: { left: 30, top: 760 } }));
+  return h('div', { style: { ...BODY, alignItems: 'flex-start', justifyContent: 'flex-start', top: 540 } },
+    h(Pop, { style: { ...cardStyle, padding: '40px 44px', width: 760, position: 'relative' } },
+      (s.visual || [])[0] ? h('div', { style: { position: 'absolute', right: -40, top: -60 } }, h(LottieEmoji, { v: s.visual[0], size: 130 })) : null,
+      h('div', { style: { fontSize: fit(teks, 50, 70, 38), fontWeight: 700, lineHeight: 1.32, minHeight: 170 } },
+        teks.slice(0, n), h('span', { style: { opacity: Math.floor(frame / 10) % 2 ? 0 : 1, color: props.seri.warna } }, n < teks.length ? '▍' : '')),
+      h('div', { style: { position: 'absolute', right: 90, bottom: -34, width: 0, height: 0, borderLeft: '30px solid transparent', borderRight: '30px solid transparent', borderTop: '36px solid #fff' } })));
 };
 
-const LayoutPenutup = ({ s, props }) => {
+const IsiPenutup = ({ s, props }) => {
   const frame = useCurrentFrame();
-  const denyut = 1 + Math.sin(frame / 5) * 0.035;
-  return h(React.Fragment, null,
-    h('div', { style: AREA },
-      h(KataMuncul, { text: s.judul || 'Gimana, *baru tahu*?', hl: props.seri.warna, style: { fontSize: fit(s.judul, 100, 22, 66), fontWeight: 800, letterSpacing: '-.03em', lineHeight: 1.05, maxWidth: 940 } }),
-      h(Pop, { delay: 8, style: { marginTop: 50 } },
-        h('div', { style: { ...cardStyle, padding: '40px 46px', width: 640, background: C.yellow, border: 0, transform: `scale(${denyut})`, transformOrigin: 'left center' } },
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: 14, fontSize: 58, fontWeight: 800 } }, 'Komen SEURO', h(LottieEmoji, { v: (s.visual || [])[0] || { e: '👇' }, size: 80 })),
-          h('div', { style: { fontSize: 34, marginTop: 8, fontWeight: 600, lineHeight: 1.3 } }, plain(s.teks) || 'Link Perpustakaan SEURO aku kirim lewat DM')))),
-    h(MaskotHidup, { props, pose: s.pose || 'jempol', height: 520, delay: 6, mulaiFrame: s.mulaiF, style: { right: 20, top: 780 } }));
+  const denyut = 1 + Math.sin(frame / 10) * 0.025;
+  return h('div', { style: { ...BODY, justifyContent: 'flex-start', top: 560 } },
+    h(Pop, { delay: 6 },
+      h('div', { style: { ...cardStyle, padding: '38px 44px', width: 620, background: C.yellow, border: 0, transform: `scale(${denyut})`, transformOrigin: 'left center' } },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 12, fontSize: 58, fontWeight: 800 } }, 'Komen SEURO', h(LottieEmoji, { v: (s.visual || [])[0] || { e: '👇' }, size: 80 })),
+        h('div', { style: { fontSize: 32, marginTop: 8, fontWeight: 600, lineHeight: 1.3 } }, plain(s.teks) || 'Link Perpustakaan SEURO aku kirim lewat DM'))));
 };
 
-const LAYOUT = { hook: LayoutHook, angka: LayoutAngka, proses: LayoutProses, banding: LayoutBanding, ilustrasi: LayoutIlustrasi, tip: LayoutTip, penutup: LayoutPenutup };
+const ISI = { hook: IsiHook, ilustrasi: IsiIlustrasi, angka: IsiAngka, proses: IsiProses, banding: IsiBanding, tip: IsiTip, penutup: IsiPenutup };
 
-// Pembungkus adegan: transisi masuk/keluar + zoom kamera pelan
-const Adegan = ({ s, i, props, durasiF }) => {
+// ---------- dunia: latar, dinding, lantai berperspektif ----------
+const Dunia = ({ n, warna, cam }) => {
+  const lebar = (n + 2) * W;
+  const dinding = campur(C.bg, warna, 0.10);
+  const dinding2 = campur(C.bg, warna, 0.18);
+  const lantai = campur('#E9DFCF', warna, 0.12);
+  const garis = campur('#D8CBB6', warna, 0.12);
+  return h(React.Fragment, null,
+    // dinding belakang (bergerak lebih lambat = efek kedalaman)
+    h('div', { style: { position: 'absolute', left: -W, top: 0, width: lebar, height: 1160, transform: `translateX(${-cam * 0.55}px)`, background: `linear-gradient(180deg, ${dinding} 0%, ${dinding2} 100%)` } },
+      Array.from({ length: (n + 2) * 2 }).map((_, k) => h('div', { key: k, style: { position: 'absolute', left: k * (W / 2) + 250, top: 0, width: 26, height: 1160, background: 'rgba(255,255,255,.35)' } })),
+      h('div', { style: { position: 'absolute', left: 0, right: 0, top: 860, height: 300, background: campur(dinding2, '#16161A', 0.05) } }),
+      h('div', { style: { position: 'absolute', left: 0, right: 0, top: 852, height: 14, background: 'rgba(255,255,255,.6)' } })),
+    // lantai kayu berperspektif
+    h('div', { style: { position: 'absolute', left: 0, top: 1150, width: W, height: 770, overflow: 'hidden' } },
+      h('div', { style: { position: 'absolute', left: -2 * W, top: 0, width: lebar + 4 * W, height: 1400, transformOrigin: 'top center', transform: `perspective(700px) rotateX(58deg) translateX(${-cam}px)`, background: `repeating-linear-gradient(90deg, ${lantai} 0 116px, ${garis} 116px 120px)` } }),
+      h('div', { style: { position: 'absolute', inset: 0, background: 'linear-gradient(180deg, rgba(22,22,26,.10), transparent 40%)' } })),
+    h('div', { style: { position: 'absolute', left: 0, right: 0, top: 1140, height: 14, background: campur('#16161A', warna, 0.2), opacity: 0.25 } }));
+};
+
+// ---------- maskot: diam melayang pelan, "berjalan" saat kamera pindah ----------
+const MaskotPemandu = ({ props, scenes, fps }) => {
   const frame = useCurrentFrame();
+  let k = 0;
+  for (let i = 0; i < scenes.length; i++) if (frame >= Math.round(scenes[i].mulai * fps)) k = i;
+  const mulai = Math.round(scenes[k].mulai * fps);
+  const jalan = k > 0 ? interpolate(frame, [mulai, mulai + 4, mulai + PAN, mulai + PAN + 6], [0, 1, 1, 0], clamp) : 0;
+  const langkah = Math.abs(Math.sin((frame - mulai) / 3.2)) * 22 * jalan;
+  const condong = 5 * jalan;
+  const melayang = Math.sin(frame / 30) * 8 * (1 - jalan);
+  const masuk = spring({ frame, fps, config: { damping: 14 } });
+  const s = scenes[k];
   const nama = ALIAS[s.layout] || s.layout;
-  const Komp = LAYOUT[nama] || LayoutIlustrasi;
-  const masuk = interpolate(frame, [0, 10], [0, 1], { ...clamp, easing: Easing.out(Easing.cubic) });
-  const keluar = interpolate(frame, [durasiF - 8, durasiF], [1, 0], clamp);
-  const zoom = interpolate(frame, [0, durasiF], [1, 1.05], clamp);
-  const arah = i % 2 ? -1 : 1;
-  return h(AbsoluteFill, {
-    style: { opacity: Math.min(masuk, keluar), transform: `translateX(${(1 - masuk) * 120 * arah}px) scale(${zoom * (0.96 + 0.04 * keluar)})` },
-  }, h(Komp, { s, props, pertama: i === 0, durasiF }));
+  const pose = s.pose || { hook: 'kaget', tip: 'menunjuk', penutup: 'jempol', proses: 'berpikir', angka: 'kaget' }[nama] || 'berpikir';
+  const besar = nama === 'tip' ? 480 : 400;
+  return h('div', { style: { position: 'absolute', right: 30, top: 1680 - besar, transform: `translateY(${(1 - masuk) * 500 - langkah + melayang}px) rotate(${condong}deg)`, transformOrigin: 'bottom center' } },
+    h('div', { style: { position: 'absolute', left: '18%', right: '18%', bottom: -8, height: 26, borderRadius: '50%', background: 'rgba(22,22,26,.18)', filter: 'blur(4px)', transform: `scale(${1 - langkah / 80})` } }),
+    h(Maskot, { assetBase: props.assetBase, pose, height: besar, style: { position: 'relative' } }));
 };
 
-// ---------- subtitle kata per kata ----------
+// ---------- subtitle: pil putih per kata, kata aktif berwarna ----------
 function susunPotongan(words) {
   const out = [];
   let cur = [];
@@ -269,45 +256,76 @@ const Subtitle = ({ words, warna }) => {
   const { fps } = useVideoConfig();
   const t = frame / fps;
   const potongan = useMemo(() => susunPotongan(words || []), [words]);
-  if (!potongan.length) return null;
   let aktif = -1;
   for (let i = 0; i < potongan.length; i++) if (t >= potongan[i][0].s - 0.05) aktif = i;
   if (aktif < 0) return null;
   const grup = potongan[aktif];
   if (t > grup[grup.length - 1].e + 0.6 && aktif === potongan.length - 1) return null;
-  return h('div', { style: { position: 'absolute', left: 60, right: 60, top: 1335, display: 'flex', justifyContent: 'center' } },
-    h('div', { style: { background: 'rgba(255,255,255,.95)', borderRadius: 30, padding: '16px 24px', display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '6px 12px', boxShadow: '0 10px 30px rgba(0,0,0,.12)', maxWidth: 940 } },
-      grup.map((w, k) => {
-        const sedang = t >= w.s - 0.03 && t < w.e + 0.05;
-        const sejak = Math.max(0, frame - Math.round(w.s * fps));
-        const pop = sedang ? 1 + (w.emph ? 0.2 : 0.06) * Math.max(0, 1 - sejak / 8) : 1;
-        const getar = w.emph && sedang && sejak < 12 ? Math.sin(sejak * 2.2) * 7 * (1 - sejak / 12) : 0;
-        return h('span', {
-          key: k,
-          style: {
-            fontSize: 72, fontWeight: 800, lineHeight: 1.15, padding: '2px 14px', borderRadius: 16,
-            background: sedang ? (w.emph ? warna || C.yellow : C.yellow) : 'transparent',
-            color: sedang && w.emph ? inkOn(warna || C.yellow) : C.ink,
-            transform: `translateX(${getar}px) scale(${pop})`, display: 'inline-block',
-          },
-        }, w.t);
-      })));
+  return h('div', { style: { position: 'absolute', left: 60, right: 330, top: 1300, display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '10px 12px' } },
+    grup.map((w, k) => {
+      const sedang = t >= w.s - 0.03 && t < w.e + 0.05;
+      const sudah = t >= w.s - 0.03;
+      const muncul = interpolate(t, [w.s - 0.12, w.s], [0, 1], clamp);
+      const pop = sedang ? 1 + (w.emph ? 0.12 : 0.05) * Math.max(0, 1 - Math.max(0, frame - Math.round(w.s * fps)) / 7) : 1;
+      return h('span', {
+        key: k,
+        style: {
+          display: 'inline-block', fontSize: 70, fontWeight: 800, lineHeight: 1.12, padding: '4px 18px 8px', borderRadius: 18,
+          background: sedang && w.emph ? warna : '#fff', color: sedang && w.emph ? inkOn(warna) : C.ink,
+          boxShadow: '0 8px 22px rgba(22,22,26,.18)', opacity: sudah ? 1 : 0.35 + 0.65 * muncul, transform: `scale(${pop})`,
+        },
+      }, w.t);
+    }));
 };
 
+// ---------- komposisi utama ----------
 export const Reel = (props) => {
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
   const seri = props.seri || { label: 'SEURO', warna: C.yellow };
   const p = { ...props, seri };
-  return h(AbsoluteFill, { style: { fontFamily: FONT, color: C.ink } },
-    h(Latar, { warna: seri.warna }),
-    (props.scenes || []).map((s, i) => {
-      const from = Math.round(s.mulai * fps);
-      const durasiF = Math.max(1, Math.round((s.selesai - s.mulai) * fps));
-      return h(Sequence, { key: i, from, durationInFrames: durasiF },
-        h(Adegan, { s: { ...s, mulaiF: from }, i, props: p, durasiF }));
-    }),
-    h(TopBar, { seri, progress: frame / durationInFrames }),
+  const scenes = props.scenes || [];
+  const n = Math.max(1, scenes.length);
+  const mulaiF = scenes.map((s) => Math.round(s.mulai * fps));
+
+  // posisi kamera: berpindah pos di awal tiap adegan, lalu bergeser pelan
+  let k = 0;
+  for (let i = 0; i < n; i++) if (frame >= (mulaiF[i] || 0)) k = i;
+  const drift = (d) => interpolate(d, [0, 220], [0, 60], clamp);
+  const zoomOf = (d) => interpolate(d, [0, 220], [0, 0.04], clamp);
+  const pindah = k > 0 ? interpolate(frame, [mulaiF[k], mulaiF[k] + PAN], [0, 1], { ...clamp, easing: Easing.inOut(Easing.cubic) }) : 1;
+  let camX, zoom;
+  if (k === 0) {
+    camX = drift(frame);
+    zoom = 1 + zoomOf(frame);
+  } else {
+    const lama = mulaiF[k] - mulaiF[k - 1];
+    const awal = (k - 1) * W + drift(lama);
+    const setelah = Math.max(0, frame - mulaiF[k] - PAN);
+    camX = awal + (k * W - awal) * pindah + drift(setelah);
+    zoom = 1 + zoomOf(lama) * (1 - pindah) + zoomOf(setelah);
+  }
+
+  const hookVideo = scenes[0] && (ALIAS[scenes[0].layout] || scenes[0].layout) === 'hook' && props.hookVideoUrl;
+
+  return h(AbsoluteFill, { style: { fontFamily: FONT, color: C.ink, background: C.bg, overflow: 'hidden' } },
+    h(AbsoluteFill, { style: { transform: `scale(${zoom})`, transformOrigin: '540px 900px' } },
+      h(Dunia, { n, warna: seri.warna, cam: camX }),
+      // isi tiap pos ikut bergerak bersama dunia
+      h('div', { style: { position: 'absolute', left: 0, top: 0, width: W, height: 1920, transform: `translateX(${-camX}px)` } },
+        scenes.map((s, i) => {
+          const durasiF = Math.max(1, Math.round((s.selesai - s.mulai) * fps));
+          const Isi = ISI[ALIAS[s.layout] || s.layout] || IsiIlustrasi;
+          return h(Sequence, { key: i, from: mulaiF[i], durationInFrames: durasiF + PAN + 4, layout: 'none' },
+            h('div', { style: { position: 'absolute', left: i * W, top: 0, width: W, height: 1920 } },
+              h(Isi, { s, props: p, pertama: i === 0, durasiF })));
+        }))),
+    hookVideo ? h(Sequence, { from: 0, durationInFrames: Math.max(1, Math.round((scenes[0].selesai - scenes[0].mulai) * fps)) },
+      h(OffthreadVideo, { src: props.hookVideoUrl, muted: true, style: { width: '100%', height: '100%', objectFit: 'cover' } })) : null,
+    h(MaskotPemandu, { props: p, scenes: scenes.length ? scenes : [{ mulai: 0, layout: 'hook' }], fps }),
+    scenes.map((s, i) => h(Sequence, { key: 'h' + i, from: mulaiF[i], durationInFrames: Math.max(1, Math.round((s.selesai - s.mulai) * fps)), layout: 'none' },
+      h(Header, { s, i, n, seri, durasiF: Math.max(1, Math.round((s.selesai - s.mulai) * fps)) }))),
+    h('div', { style: { position: 'absolute', right: 64, top: 112, fontWeight: 800, fontSize: 30, letterSpacing: 1, opacity: 0.55 } }, 'SEURO'),
     h(Subtitle, { words: props.words, warna: seri.warna }),
     props.voiceUrl ? h(Audio, { src: props.voiceUrl }) : null,
     props.musicUrl ? h(Audio, {
