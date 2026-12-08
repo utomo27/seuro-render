@@ -18,6 +18,9 @@ const ASSETS = path.join(DATA, 'assets');
 const LOCAL = `http://127.0.0.1:${PORT}/files`;
 const FOLDER_ASET = ['maskot', 'musik/fakta', 'musik/ai'];
 const LOTTIE_DIR = path.join(ASSETS, 'lottie');
+const CONFIG = path.join(DATA, 'config.json');
+const bacaConfig = () => { try { return JSON.parse(fs.readFileSync(CONFIG, 'utf8')); } catch (e) { return {}; } };
+const simpanConfig = (c) => fs.writeFileSync(CONFIG, JSON.stringify({ ...bacaConfig(), ...c }));
 
 if (!KEY || KEY.startsWith('GANTI')) {
   console.error('RENDER_KEY belum diisi di file .env');
@@ -131,6 +134,46 @@ async function lengkapiVisual(scenes) {
   return out;
 }
 
+
+// ---------- gambar AI per adegan (Replicate, FLUX Schnell) ----------
+const GAYA_GAMBAR = ', 3D cartoon illustration, Pixar-like stylized render, soft studio lighting, warm cream and pastel palette, clean simple background, cozy, high detail, vertical 9:16 composition, main subject centered in the middle, no text, no letters, no words, no watermark';
+async function buatGambar(prompt, tujuan) {
+  const token = bacaConfig().replicateToken;
+  if (!token || !prompt) return false;
+  const model = bacaConfig().replicateModel || 'black-forest-labs/flux-schnell';
+  const r = await fetch(`https://api.replicate.com/v1/models/${model}/predictions`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Prefer: 'wait=60' },
+    body: JSON.stringify({ input: { prompt: String(prompt).slice(0, 600) + GAYA_GAMBAR, aspect_ratio: '9:16', output_format: 'jpg', output_quality: 90, num_outputs: 1 } }),
+  });
+  let j = await r.json();
+  if (!r.ok) throw new Error('Replicate: ' + (j.detail || j.title || r.status));
+  for (let i = 0; i < 30 && !['succeeded', 'failed', 'canceled'].includes(j.status); i++) {
+    await new Promise((ok) => setTimeout(ok, 2000));
+    j = await (await fetch(j.urls.get, { headers: { Authorization: `Bearer ${token}` } })).json();
+  }
+  const url = Array.isArray(j.output) ? j.output[0] : j.output;
+  if (j.status !== 'succeeded' || !url) throw new Error('Replicate gagal: ' + (j.error || j.status));
+  const img = await fetch(url);
+  fs.writeFileSync(tujuan, Buffer.from(await img.arrayBuffer()));
+  return true;
+}
+async function lengkapiGambar(scenes, id) {
+  if (!bacaConfig().replicateToken) return { scenes, catatan: 'Token Replicate belum diisi: tanpa gambar AI' };
+  const dir = path.join(JOBS, id);
+  const catatan = [];
+  const hasil = await Promise.all(scenes.map(async (s, i) => {
+    const prompt = s.gambar || s.gambar_prompt;
+    if (!prompt) return s;
+    const nama = `adegan-${i + 1}.jpg`;
+    try {
+      if (await buatGambar(prompt, path.join(dir, nama))) return { ...s, gambarUrl: `${LOCAL}/jobs/${id}/${nama}` };
+    } catch (e) { catatan.push(`adegan ${i + 1}: ${e.message}`); }
+    return s;
+  }));
+  return { scenes: hasil, catatan: catatan.join('; ') };
+}
+
 // ---------- antrian render (satu per satu) ----------
 const antrian = [];
 let sibuk = false;
@@ -166,6 +209,9 @@ async function renderReel(job) {
 
   const tl = susunTimeline(d.scenes, d.alignment);
   tl.scenes = await lengkapiVisual(tl.scenes);
+  const g = await lengkapiGambar(tl.scenes, job.id);
+  tl.scenes = g.scenes;
+  if (g.catatan) console.log('Gambar AI:', g.catatan);
   const props = {
     durasi: tl.durasi,
     voiceUrl: `${LOCAL}/jobs/${job.id}/voice.mp3`,
@@ -194,6 +240,8 @@ async function renderReel(job) {
     videoUrl: `${PUBLIC_URL}/files/jobs/${job.id}/video.mp4`,
     coverUrl: `${PUBLIC_URL}/files/jobs/${job.id}/cover.jpg`,
     durasi: Math.round(tl.durasi),
+    gambar_ai: tl.scenes.filter((x) => x.gambarUrl).length,
+    catatan_gambar: g.catatan || '',
   };
 }
 
@@ -218,7 +266,7 @@ async function renderCarousel(job) {
 // ---------- endpoint ----------
 app.get('/health', (req, res) => {
   const hitung = (f) => { try { return fs.readdirSync(path.join(ASSETS, f)).length; } catch (e) { return 0; } };
-  res.json({ ok: true, antrian: antrian.length, sibuk, aset: { maskot: hitung('maskot'), musik_fakta: hitung('musik/fakta'), musik_ai: hitung('musik/ai') } });
+  res.json({ ok: true, antrian: antrian.length, sibuk, replicate: !!bacaConfig().replicateToken, aset: { maskot: hitung('maskot'), musik_fakta: hitung('musik/fakta'), musik_ai: hitung('musik/ai') } });
 });
 
 app.post('/render/reel', cekKunci, (req, res) => {
@@ -257,8 +305,27 @@ button{background:#16161A;color:#fff;border:0;margin-top:18px;cursor:pointer}#ha
 <label>Folder tujuan</label><select name="folder"><option value="musik/fakta">Musik fakta</option><option value="musik/ai">Musik AI</option><option value="maskot">Maskot (PNG)</option></select>
 <label>Pilih file (boleh banyak sekaligus)</label><input name="files" type="file" multiple required>
 <button>Upload</button></form><div id="hasil"></div>
+<h1 style="margin-top:44px">Gambar AI (Replicate)</h1><p>Tempel API token Replicate (diawali r8_). Kosongkan lalu simpan untuk mematikan gambar AI.</p>
+<form id="g"><label>Kunci server (RENDER_KEY)</label><input name="key" type="password" required>
+<label>Token Replicate</label><input name="token" type="password" placeholder="r8_...">
+<button>Simpan token</button></form><div id="hasil2"></div>
 <script>document.getElementById('f').onsubmit=async e=>{e.preventDefault();const h=document.getElementById('hasil');h.textContent='Mengunggah...';
-const r=await fetch('/admin/upload',{method:'POST',body:new FormData(e.target)});h.textContent=JSON.stringify(await r.json(),null,2)}</script></body></html>`);
+const r=await fetch('/admin/upload',{method:'POST',body:new FormData(e.target)});h.textContent=JSON.stringify(await r.json(),null,2)};
+document.getElementById('g').onsubmit=async e=>{e.preventDefault();const h=document.getElementById('hasil2');h.textContent='Menyimpan...';
+const r=await fetch('/admin/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});h.textContent=JSON.stringify(await r.json(),null,2)}</script></body></html>`);
+});
+
+app.post('/admin/config', async (req, res) => {
+  if ((req.body && req.body.key) !== KEY) return res.status(401).json({ error: 'Kunci salah' });
+  const token = String(req.body.token || '').trim();
+  if (!token) { simpanConfig({ replicateToken: '' }); return res.json({ ok: true, pesan: 'Gambar AI dimatikan' }); }
+  try {
+    const r = await fetch('https://api.replicate.com/v1/account', { headers: { Authorization: `Bearer ${token}` } });
+    const j = await r.json();
+    if (!r.ok) return res.status(400).json({ error: 'Token ditolak Replicate', detail: j.detail || r.status });
+    simpanConfig({ replicateToken: token });
+    res.json({ ok: true, pesan: 'Token tersimpan', akun: j.username || j.name });
+  } catch (e) { res.status(500).json({ error: String(e.message || e) }); }
 });
 
 app.post('/admin/upload', upload.array('files', 40), (req, res) => {
