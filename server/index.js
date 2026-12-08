@@ -17,6 +17,7 @@ const JOBS = path.join(DATA, 'jobs');
 const ASSETS = path.join(DATA, 'assets');
 const LOCAL = `http://127.0.0.1:${PORT}/files`;
 const FOLDER_ASET = ['maskot', 'musik/fakta', 'musik/ai'];
+const LOTTIE_DIR = path.join(ASSETS, 'lottie');
 
 if (!KEY || KEY.startsWith('GANTI')) {
   console.error('RENDER_KEY belum diisi di file .env');
@@ -26,6 +27,7 @@ if (!KEY || KEY.startsWith('GANTI')) {
 // ---------- persiapan folder & aset awal ----------
 for (const f of FOLDER_ASET) fs.mkdirSync(path.join(ASSETS, f), { recursive: true });
 fs.mkdirSync(JOBS, { recursive: true });
+fs.mkdirSync(LOTTIE_DIR, { recursive: true });
 const SEED = path.join(__dirname, '..', 'aset-awal', 'maskot');
 if (fs.existsSync(SEED)) {
   for (const file of fs.readdirSync(SEED)) {
@@ -88,6 +90,47 @@ function pilihMusik(kategori) {
   return null;
 }
 
+
+// ---------- emoji beranimasi (Noto Animated Emoji, lisensi CC BY 4.0) ----------
+const EMOJI_RE = /\p{Extended_Pictographic}(?:️|‍\p{Extended_Pictographic}|\p{Emoji_Modifier})*/u;
+const kodeEmoji = (e) => Array.from(String(e)).map((c) => c.codePointAt(0)).filter((cp) => cp !== 0xfe0f).map((cp) => cp.toString(16)).join('_');
+async function siapkanEmoji(e) {
+  if (!e) return null;
+  const m = String(e).match(EMOJI_RE);
+  if (!m) return null;
+  const emoji = m[0];
+  const kode = kodeEmoji(emoji);
+  const file = path.join(LOTTIE_DIR, kode + '.json');
+  const tanda = path.join(LOTTIE_DIR, kode + '.tidak-ada');
+  if (!fs.existsSync(file) && !fs.existsSync(tanda)) {
+    try {
+      const r = await fetch(`https://fonts.gstatic.com/s/e/notoemoji/latest/${kode}/lottie.json`);
+      if (r.ok) fs.writeFileSync(file, await r.text());
+      else fs.writeFileSync(tanda, '');
+    } catch (err) { /* internet bermasalah: pakai emoji biasa */ }
+  }
+  return { e: emoji, src: fs.existsSync(file) ? `${LOCAL}/assets/lottie/${kode}.json` : null };
+}
+async function lengkapiVisual(scenes) {
+  const out = [];
+  for (const s of scenes) {
+    const daftar = [...(Array.isArray(s.emojis) ? s.emojis : []), s.emoji].filter(Boolean).slice(0, 3);
+    const visual = [];
+    for (const e of daftar) { const v = await siapkanEmoji(e); if (v) visual.push(v); }
+    let poinVisual = null;
+    if (Array.isArray(s.poin)) {
+      poinVisual = [];
+      for (const p of s.poin.slice(0, 4)) {
+        const v = await siapkanEmoji(p);
+        const teks = String(p).replace(new RegExp('^\\s*' + EMOJI_RE.source, 'u'), '').trim();
+        poinVisual.push({ ...(v || {}), teks });
+      }
+    }
+    out.push({ ...s, visual, poinVisual });
+  }
+  return out;
+}
+
 // ---------- antrian render (satu per satu) ----------
 const antrian = [];
 let sibuk = false;
@@ -122,6 +165,7 @@ async function renderReel(job) {
   fs.writeFileSync(path.join(dir, 'voice.mp3'), Buffer.from(d.voiceBase64, 'base64'));
 
   const tl = susunTimeline(d.scenes, d.alignment);
+  tl.scenes = await lengkapiVisual(tl.scenes);
   const props = {
     durasi: tl.durasi,
     voiceUrl: `${LOCAL}/jobs/${job.id}/voice.mp3`,
