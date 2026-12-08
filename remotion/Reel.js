@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AbsoluteFill, Sequence, Audio, OffthreadVideo, useCurrentFrame, useVideoConfig, interpolate, spring,
+  AbsoluteFill, Sequence, Audio, OffthreadVideo, Img, useCurrentFrame, useVideoConfig, interpolate, spring,
   delayRender, continueRender, Easing,
 } from 'remotion';
 import { Lottie } from '@remotion/lottie';
@@ -199,6 +199,17 @@ const IsiPenutup = ({ s, props }) => {
 
 const ISI = { hook: IsiHook, ilustrasi: IsiIlustrasi, angka: IsiAngka, proses: IsiProses, banding: IsiBanding, tip: IsiTip, penutup: IsiPenutup };
 
+// ---------- gambar AI penuh layar per pos, dengan gerak kamera pelan ----------
+const GambarPos = ({ src, durasiF, i }) => {
+  const frame = useCurrentFrame();
+  const p = interpolate(frame, [0, durasiF + PAN], [0, 1], clamp);
+  const skala = 1.06 + p * 0.1;
+  const geserX = (i % 2 ? -1 : 1) * p * 40;
+  const geserY = -p * 30;
+  return h('div', { style: { position: 'absolute', inset: 0, overflow: 'hidden', background: C.bg } },
+    h(Img, { src, style: { width: '100%', height: '100%', objectFit: 'cover', transform: `translate(${geserX}px, ${geserY}px) scale(${skala})` } }));
+};
+
 // ---------- dunia: latar, dinding, lantai berperspektif ----------
 const Dunia = ({ n, warna, cam }) => {
   const lebar = (n + 2) * W;
@@ -212,10 +223,19 @@ const Dunia = ({ n, warna, cam }) => {
       Array.from({ length: (n + 2) * 2 }).map((_, k) => h('div', { key: k, style: { position: 'absolute', left: k * (W / 2) + 250, top: 0, width: 26, height: 1160, background: 'rgba(255,255,255,.35)' } })),
       h('div', { style: { position: 'absolute', left: 0, right: 0, top: 860, height: 300, background: campur(dinding2, '#16161A', 0.05) } }),
       h('div', { style: { position: 'absolute', left: 0, right: 0, top: 852, height: 14, background: 'rgba(255,255,255,.6)' } })),
-    // lantai kayu berperspektif
-    h('div', { style: { position: 'absolute', left: 0, top: 1150, width: W, height: 770, overflow: 'hidden' } },
-      h('div', { style: { position: 'absolute', left: -2 * W, top: 0, width: lebar + 4 * W, height: 1400, transformOrigin: 'top center', transform: `perspective(700px) rotateX(58deg) translateX(${-cam}px)`, background: `repeating-linear-gradient(90deg, ${lantai} 0 116px, ${garis} 116px 120px)` } }),
-      h('div', { style: { position: 'absolute', inset: 0, background: 'linear-gradient(180deg, rgba(22,22,26,.10), transparent 40%)' } })),
+    // lantai kayu berperspektif (SVG 2D, garis papan bergeser mengikuti kamera)
+    h('svg', { width: W, height: 780, style: { position: 'absolute', left: 0, top: 1150 } },
+      h('rect', { x: 0, y: 0, width: W, height: 780, fill: lantai }),
+      Array.from({ length: 26 }).map((_, k) => {
+        const jarak = 150;
+        const xb = ((k - 8) * jarak) - (cam % jarak);
+        const vx = W / 2;
+        const xt = vx + (xb - vx) * 0.32;
+        return h('line', { key: k, x1: xt, y1: 0, x2: xb, y2: 780, stroke: garis, strokeWidth: 4 });
+      }),
+      h('rect', { x: 0, y: 0, width: W, height: 300, fill: 'url(#bayang)' }),
+      h('defs', null, h('linearGradient', { id: 'bayang', x1: 0, y1: 0, x2: 0, y2: 1 },
+        h('stop', { offset: '0%', stopColor: 'rgba(22,22,26,.12)' }), h('stop', { offset: '100%', stopColor: 'rgba(22,22,26,0)' })))),
     h('div', { style: { position: 'absolute', left: 0, right: 0, top: 1140, height: 14, background: campur('#16161A', warna, 0.2), opacity: 0.25 } }));
 };
 
@@ -272,7 +292,7 @@ const Subtitle = ({ words, warna }) => {
         style: {
           display: 'inline-block', fontSize: 70, fontWeight: 800, lineHeight: 1.12, padding: '4px 18px 8px', borderRadius: 18,
           background: sedang && w.emph ? warna : '#fff', color: sedang && w.emph ? inkOn(warna) : C.ink,
-          boxShadow: '0 8px 22px rgba(22,22,26,.18)', opacity: sudah ? 1 : 0.35 + 0.65 * muncul, transform: `scale(${pop})`,
+          boxShadow: '0 8px 22px rgba(22,22,26,.18)', opacity: sudah ? 1 : 0.75 + 0.25 * muncul, transform: `scale(${pop})`,
         },
       }, w.t);
     }));
@@ -312,16 +332,21 @@ export const Reel = (props) => {
     h(AbsoluteFill, { style: { transform: `scale(${zoom})`, transformOrigin: '540px 900px' } },
       h(Dunia, { n, warna: seri.warna, cam: camX }),
       // isi tiap pos ikut bergerak bersama dunia
-      h('div', { style: { position: 'absolute', left: 0, top: 0, width: W, height: 1920, transform: `translateX(${-camX}px)` } },
+      h('div', { style: { position: 'absolute', left: 0, top: 0, width: W, height: 1920, zIndex: 2, transform: `translateX(${-camX}px)` } },
         scenes.map((s, i) => {
           const durasiF = Math.max(1, Math.round((s.selesai - s.mulai) * fps));
           const Isi = ISI[ALIAS[s.layout] || s.layout] || IsiIlustrasi;
           return h(Sequence, { key: i, from: mulaiF[i], durationInFrames: durasiF + PAN + 4, layout: 'none' },
             h('div', { style: { position: 'absolute', left: i * W, top: 0, width: W, height: 1920 } },
-              h(Isi, { s, props: p, pertama: i === 0, durasiF })));
+              s.gambarUrl ? h(GambarPos, { src: s.gambarUrl, durasiF, i }) : null,
+              s.gambarUrl && ['hook', 'ilustrasi'].includes(ALIAS[s.layout] || s.layout)
+                ? (s.teks ? h('div', { style: { position: 'absolute', left: 60, right: 60, top: 1080, display: 'flex', justifyContent: 'center' } },
+                    h(Pop, { delay: 14, style: { background: 'rgba(255,255,255,.92)', borderRadius: 22, padding: '14px 24px', fontSize: 36, fontWeight: 700, textAlign: 'center', lineHeight: 1.3, boxShadow: '0 10px 26px rgba(22,22,26,.15)' } }, plain(s.teks))) : null)
+                : h(Isi, { s, props: p, pertama: i === 0, durasiF })));
         }))),
     hookVideo ? h(Sequence, { from: 0, durationInFrames: Math.max(1, Math.round((scenes[0].selesai - scenes[0].mulai) * fps)) },
       h(OffthreadVideo, { src: props.hookVideoUrl, muted: true, style: { width: '100%', height: '100%', objectFit: 'cover' } })) : null,
+    scenes.some((s) => s.gambarUrl) ? h('div', { style: { position: 'absolute', left: 0, right: 0, top: 0, height: 560, background: `linear-gradient(180deg, ${C.bg} 0%, rgba(250,247,242,.92) 45%, rgba(250,247,242,0) 100%)` } }) : null,
     h(MaskotPemandu, { props: p, scenes: scenes.length ? scenes : [{ mulai: 0, layout: 'hook' }], fps }),
     scenes.map((s, i) => h(Sequence, { key: 'h' + i, from: mulaiF[i], durationInFrames: Math.max(1, Math.round((s.selesai - s.mulai) * fps)), layout: 'none' },
       h(Header, { s, i, n, seri, durasiF: Math.max(1, Math.round((s.selesai - s.mulai) * fps)) }))),
